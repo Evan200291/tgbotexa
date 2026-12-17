@@ -48,6 +48,7 @@ from .util import (
 from .xui import (
     ClientSpec,
     Inbound,
+    PanelAPIError,
     PanelAuthError,
     PanelUnavailable,
     XUIClient,
