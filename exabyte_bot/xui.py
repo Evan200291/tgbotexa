@@ -17,6 +17,7 @@ import base64
 import io
 import json
 import logging
+import re
 import secrets
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,6 +29,10 @@ import qrcode
 log = logging.getLogger(__name__)
 
 API = "/panel/api/inbounds"
+_CSRF_META_RE = re.compile(
+    r'<meta\s+name=["\']csrf-token["\']\s+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
 
 # Shadowsocks-2022 ciphers need a base64 key of an exact byte length.
 SS2022_KEY_BYTES = {
@@ -196,6 +201,7 @@ class XUIClient:
         self._backoff = backoff
         self._login_lock = asyncio.Lock()
         self._logged_in = False
+        self._csrf_token: str | None = None
         # follow_redirects=False: a redirect to the login page means "session expired".
         self._http = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
@@ -210,12 +216,26 @@ class XUIClient:
         await self._http.aclose()
 
     # ---------------- low level ----------------
-    async def _send(self, method: str, path: str, data: dict[str, Any] | None) -> httpx.Response:
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        data: dict[str, Any] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
         """One HTTP call with retry/backoff on network errors and 5xx."""
+        req_headers = dict(headers) if headers else {}
+        if self._csrf_token and "X-CSRF-Token" not in req_headers:
+            req_headers["X-CSRF-Token"] = self._csrf_token
         last: Exception | None = None
         for attempt in range(self._retries):
             try:
-                resp = await self._http.request(method, path, data=data)
+                resp = await self._http.request(
+                    method, path, data=data, headers=req_headers or None
+                )
+                if "x-csrf-token" in resp.headers:
+                    self._csrf_token = resp.headers["x-csrf-token"]
                 if resp.status_code < 500:
                     return resp
                 last = XUIError(f"panel HTTP {resp.status_code}")
@@ -227,14 +247,36 @@ class XUIClient:
         log.warning("panel unreachable on %s %s (%s)", method, _safe_path(path), type(last).__name__)
         raise PanelUnavailable("3X-UI panel is unreachable") from None
 
+    async def _refresh_csrf_from(self, path: str) -> str | None:
+        resp = await self._send("GET", path, None, headers={"Accept": "text/html"})
+        if resp.status_code == 200:
+            m = _CSRF_META_RE.search(resp.text)
+            if m:
+                self._csrf_token = m.group(1)
+                return self._csrf_token
+        return None
+
     async def login(self) -> None:
         async with self._login_lock:
-            resp = await self._send("POST", "/login",
-                                    {"username": self._username, "password": self._password})
+            payload = {"username": self._username, "password": self._password}
+            resp = await self._send("POST", "/login", payload)
+            if resp.status_code == 403:
+                # 3X-UI v3.12+ requires a session cookie + CSRF token from GET / before POST /login.
+                token = await self._refresh_csrf_from("/")
+                if token:
+                    resp = await self._send(
+                        "POST",
+                        "/login",
+                        payload,
+                        headers={"X-CSRF-Token": token},
+                    )
             ok = resp.status_code == 200 and _json(resp).get("success") is True
             if not ok:
                 self._logged_in = False
                 raise PanelAuthError("3X-UI login failed (check PANEL_USER/PANEL_PASS/PANEL_BASE_URL)")
+            if self._csrf_token:
+                # Refresh CSRF token in case login rotated the session token.
+                await self._refresh_csrf_from("/panel/")
             self._logged_in = True
 
     async def _api(self, method: str, path: str, data: dict[str, Any] | None = None) -> Any:
