@@ -341,45 +341,39 @@ async def test_multi_key_and_gb_plan_shared_traffic_and_server_switch(
 
 async def test_xui_v3_csrf_login_and_api_calls():
     import httpx
-    from fastapi import FastAPI, Request, Response
 
-    app = FastAPI()
     csrf = "tok_v312_test"
 
-    @app.get("/sec/")
-    async def get_login_page() -> Response:
-        r = Response(
-            content=f'<html><head><meta name="csrf-token" content="{csrf}"></head></html>',
-            media_type="text/html",
-        )
-        r.set_cookie("3x-ui", "pre_cookie")
-        return r
+    def handler(req: httpx.Request) -> httpx.Response:
+        path = req.url.path
+        cookie = req.headers.get("cookie", "")
+        tok = req.headers.get("x-csrf-token", "")
+        if path == "/sec/" and req.method == "GET":
+            return httpx.Response(
+                200,
+                text=f'<html><head><meta name="csrf-token" content="{csrf}"></head></html>',
+                headers={"Set-Cookie": "3x-ui=pre_cookie; Path=/sec/"},
+            )
+        if path == "/sec/login" and req.method == "POST":
+            if "3x-ui=pre_cookie" not in cookie or tok != csrf:
+                return httpx.Response(403)
+            return httpx.Response(
+                200,
+                json={"success": True},
+                headers={"Set-Cookie": "3x-ui=authed_cookie; Path=/sec/"},
+            )
+        if path == "/sec/panel/" and req.method == "GET":
+            return httpx.Response(
+                200,
+                text='<html><head><meta name="csrf-token" content="tok_authed"></head></html>',
+            )
+        if path == "/sec/panel/api/inbounds/list" and req.method == "GET":
+            if "3x-ui=authed_cookie" not in cookie or tok != "tok_authed":
+                return httpx.Response(403)
+            return httpx.Response(200, json={"success": True, "obj": []})
+        return httpx.Response(404)
 
-    @app.post("/sec/login")
-    async def post_login(req: Request) -> Response:
-        if req.cookies.get("3x-ui") != "pre_cookie" or req.headers.get("x-csrf-token") != csrf:
-            return Response(status_code=403)
-        r = Response(content='{"success": true}', media_type="application/json")
-        r.set_cookie("3x-ui", "authed_cookie")
-        return r
-
-    @app.get("/sec/panel/")
-    async def get_panel_page() -> Response:
-        return Response(
-            content='<html><head><meta name="csrf-token" content="tok_authed"></head></html>',
-            media_type="text/html",
-        )
-
-    @app.get("/sec/panel/api/inbounds/list")
-    async def list_inbounds(req: Request) -> Response:
-        if (
-            req.cookies.get("3x-ui") != "authed_cookie"
-            or req.headers.get("x-csrf-token") != "tok_authed"
-        ):
-            return Response(status_code=403)
-        return Response(content='{"success": true, "obj": []}', media_type="application/json")
-
-    client = XUIClient("http://mock/sec", "u", "p", transport=httpx.ASGITransport(app=app))
+    client = XUIClient("http://mock/sec", "u", "p", transport=httpx.MockTransport(handler))
     try:
         assert await client.list_inbounds() == []
     finally:
