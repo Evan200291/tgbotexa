@@ -45,6 +45,20 @@ _GUIDE_FILE_IDS: dict[int, str] = {}
 
 async def send_welcome(bot: Bot, chat_id: int, svc: Service, settings: Settings,
                        user_id: int) -> None:
+    is_adm = settings.is_admin(user_id)
+    if is_adm:
+        await bot.send_message(
+            chat_id,
+            branded(
+                "🛡️ <b>Admin Control Center</b>\n"
+                "အောက်ပါ Admin ခလုတ်များမှတစ်ဆင့် Reseller ထည့်ခြင်း၊ Balance ဖြည့်ခြင်း၊ "
+                "အော်ဒါစစ်ဆေးခြင်းနှင့် Instant Key ထုတ်ယူခြင်းများကို တိုက်ရိုက် လုပ်ဆောင်နိုင်ပါသည်။\n\n"
+                "<i>(Admin Panel အပြည့်အစုံအတွက် 🛡️ Admin Panel သို့မဟုတ် /admin ကို နှိပ်ပါ)</i>"
+            ),
+            parse_mode="HTML",
+            reply_markup=reply_menu_kb(settings, is_admin=True),
+        )
+        return
     res = await svc.get_reseller_info(user_id)
     body = (
         t("exabyte_welcome_body")

@@ -210,9 +210,42 @@ def format_order_message(
 
 
 # ---------------------------------------------------------------- keyboards
-def reply_menu_kb(settings: Settings, *, is_reseller: bool = False) -> ReplyKeyboardMarkup:
+def reply_menu_kb(
+    settings: Settings, *, is_reseller: bool = False, is_admin: bool = False
+) -> ReplyKeyboardMarkup:
     """Persistent bottom reply keyboard (below the typing text bar), 2 buttons per row."""
-    rows: list[list[KeyboardButton]] = [
+    if is_admin:
+        rows: list[list[KeyboardButton]] = [
+            [
+                KeyboardButton(text="➕ Reseller အသစ်ထည့်ရန်"),
+                KeyboardButton(text="💼 Reseller များ စီမံရန်"),
+            ],
+            [
+                KeyboardButton(text="💳 စစ်ဆေးရန် အော်ဒါများ"),
+                KeyboardButton(text="➕ Instant Key ထုတ်ရန်"),
+            ],
+        ]
+        if settings.bot_domain:
+            rows.append([
+                KeyboardButton(text="🛡️ Admin Panel"),
+                KeyboardButton(
+                    text=t("exabyte_btn_open_app"),
+                    web_app=WebAppInfo(url=f"https://{settings.bot_domain}/?admin=1"),
+                ),
+            ])
+        else:
+            rows.append([
+                KeyboardButton(text="🛡️ Admin Panel"),
+            ])
+        return ReplyKeyboardMarkup(
+            keyboard=rows,
+            resize_keyboard=True,
+            is_persistent=True,
+            one_time_keyboard=False,
+            input_field_placeholder="Admin မီနူးမှ ရွေးပါ",
+        )
+
+    rows = [
         [
             KeyboardButton(text=t("btn_trial")),
             KeyboardButton(text=t("exabyte_btn_buy")),

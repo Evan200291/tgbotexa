@@ -26,7 +26,7 @@ from ..config import Settings
 from ..service import KeyView, Service, ServiceError
 from ..strings import t
 from ..util import fmt_bytes, fmt_date, fmt_mmk
-from ..xui import PanelUnavailable
+from ..xui import PanelUnavailable, XUIError
 from .messages import (
     admin_order_review_kb,
     back_home_kb,
@@ -185,6 +185,7 @@ def build_admin_router() -> Router:
     r.callback_query.filter(AdminOnly())
 
     @r.message(Command("admin"))
+    @r.message(F.text == "🛡️ Admin Panel")
     async def cmd_admin(
         msg: Message, svc: Service, settings: Settings, state: FSMContext
     ) -> None:
@@ -194,6 +195,119 @@ def build_admin_router() -> Router:
             parse_mode="HTML",
             reply_markup=await _admin_menu_kb(svc, settings),
         )
+
+    @r.message(F.text == "➕ Reseller အသစ်ထည့်ရန်")
+    async def msg_admin_add_reseller(msg: Message, state: FSMContext) -> None:
+        await state.set_state(AdminStates.add_reseller)
+        prompt = (
+            "💼 <b>Reseller အသစ်ထည့်ရန် / Balance ဖြည့်ရန်</b>\n\n"
+            "Reseller ၏ <b>Telegram ID</b> (နှင့် လိုအပ်ပါက <b>@username</b>၊ <b>Balance (ကျပ်)</b>) ကို "
+            "Space ခြား၍ ပို့ပေးပါ—\n\n"
+            "📌 <b>ပုံစံ (ဥပမာ) —</b>\n"
+            "<code>8020021670 @reseller_user 23000</code>\n"
+            "<code>8020021670 23000</code>\n"
+            "<code>8020021670</code> <i>(Balance 0 ဖြင့် Reseller စဖွင့်မည်)</i>"
+        )
+        await msg.answer(
+            branded(prompt),
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text=t("back"), callback_data="adm:resellers")]]
+            ),
+        )
+
+    @r.message(F.text == "💼 Reseller များ စီမံရန်")
+    async def msg_admin_resellers(msg: Message, svc: Service, state: FSMContext) -> None:
+        await state.clear()
+        resellers = await svc.list_resellers()
+        lines = [
+            "💼 <b>Reseller စာရင်း (1 လ = 2,300 ကျပ်)</b>",
+            f"စုစုပေါင်း Reseller: <b>{len(resellers)} ဦး</b>",
+            "",
+        ]
+        rows: list[list[InlineKeyboardButton]] = [
+            [
+                InlineKeyboardButton(
+                    text="➕ Reseller အသစ်ထည့်ရန် / Balance ဖြည့်ရန်",
+                    callback_data="adm:res_add",
+                )
+            ]
+        ]
+        if not resellers:
+            lines.append("<i>လက်ရှိ Reseller မရှိသေးပါ။ အောက်ပါခလုတ်ဖြင့် ထည့်သွင်းနိုင်ပါသည်။</i>")
+        else:
+            for r_item in resellers:
+                uname = f"@{r_item['username']}" if r_item["username"] != "-" else r_item["first_name"]
+                lines.append(
+                    f"• <code>{r_item['telegram_id']}</code> ({escape(str(uname))}) — "
+                    f"💰 <b>{r_item['balance_text']}</b> • 🔑 {r_item['key_count']} keys"
+                )
+                rows.append([
+                    InlineKeyboardButton(
+                        text=f"💼 {uname} ({r_item['telegram_id']}) — {r_item['balance_text']}",
+                        callback_data=f"adm:editkey:{r_item['telegram_id']}",
+                    )
+                ])
+        rows.append([InlineKeyboardButton(text=t("back"), callback_data="adm:menu")])
+        await msg.answer(
+            branded("\n".join(lines)),
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+
+    @r.message(F.text == "➕ Instant Key ထုတ်ရန်")
+    async def msg_admin_takekey(msg: Message, state: FSMContext) -> None:
+        await state.clear()
+        rows: list[list[InlineKeyboardButton]] = [
+            [
+                InlineKeyboardButton(
+                    text="🎁 5 GB Trial Key (SG Server) ထုတ်မည်",
+                    callback_data="adm:tkplan:trial",
+                )
+            ]
+        ]
+        for p in P.all_plans():
+            rows.append([
+                InlineKeyboardButton(
+                    text=f"➕ {p.name} ({p.days} ရက်) — Key အသစ်ထုတ်မည်",
+                    callback_data=f"adm:tkplan:{p.id}",
+                )
+            ])
+        rows.append([InlineKeyboardButton(text=t("back"), callback_data="adm:menu")])
+        await msg.answer(
+            branded("🔑 <b>Admin Instant Key ထုတ်ယူရန်</b>\nထုတ်ယူလိုသော Package အမျိုးအစားကို ရွေးပါ—"),
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+
+    @r.message(F.text == "💳 စစ်ဆေးရန် အော်ဒါများ")
+    async def msg_admin_pending(
+        msg: Message, svc: Service, bot: Bot, settings: Settings, state: FSMContext
+    ) -> None:
+        await state.clear()
+        orders = await svc.pending_orders()
+        if not orders:
+            await msg.answer(
+                branded(t("adm_no_pending")), parse_mode="HTML", reply_markup=_back_admin_kb()
+            )
+            return
+        for o in orders:
+            kv = await svc.get_key(o.user_id)
+            caption = branded(
+                t(
+                    "adm_new_order_caption",
+                    code=o.code,
+                    user_id=o.user_id,
+                    username="-",
+                    plan_name=o.plan.name,
+                    days=o.plan.days,
+                    amount=o.amount_text,
+                    key_email=kv.email if kv else "-",
+                    key_status=status_label(kv.status) if kv else "-",
+                )
+            )
+            kb = admin_order_review_kb(o.code, o.user_id, key_enabled=kv.enabled if kv else True)
+            await msg.answer(caption, parse_mode="HTML", reply_markup=kb)
 
     @r.callback_query(F.data == "adm:menu")
     async def cb_admin_menu(
@@ -545,6 +659,14 @@ def build_admin_router() -> Router:
             await queue_approval_retry(svc, code, cb.from_user.id)
             await cb.answer(t("panel_down"), show_alert=True)
             await bot.send_message(chat_id, branded(t("panel_down")), parse_mode="HTML")
+            return
+        except XUIError as e:
+            await cb.answer(str(e)[:180] or t("panel_down"), show_alert=True)
+            await bot.send_message(
+                chat_id,
+                branded(f"⚠️ Panel Error: <code>{escape(str(e))}</code>"),
+                parse_mode="HTML",
+            )
             return
         except ServiceError as e:
             await cb.answer(e.message(), show_alert=True)

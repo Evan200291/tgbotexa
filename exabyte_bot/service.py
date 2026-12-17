@@ -545,7 +545,7 @@ class Service:
                     client, _ = await self._get_extra_client(panel)
                     clients.append(client)
         if not clients:
-            raise PanelUnavailable("Assigned 3X-UI panel is unavailable")
+            clients = [self.xui]
         deadlines = []
         for client in clients:
             traffic = await client.get_traffic(sub["xui_email"])
@@ -1215,7 +1215,7 @@ class Service:
         order_row = await self.db.fetchone("SELECT * FROM orders WHERE code=?", (code,))
         if order_row is None:
             raise OrderNotFound()
-        order = Order.from_row(order_row)
+        order = Order.from_row(order_row, exabyte=self.exabyte_plans)
         async with self._lock(order.user_id):
             now = self._now_ms()
             claimed = await self.db.execute(
@@ -1231,17 +1231,20 @@ class Service:
             snap = json.loads(order_row["prev_snapshot"] or "{}")
             sub_row_id = snap.get("sub_row_id")
             try:
+                await self._ensure_inbound()
                 sub = await self._sub_row(order.user_id, sub_row_id)
                 if snap.get("optimistic") and sub is not None:
-                    sub = await self._refresh_pending_expiry(sub)
-                    await self.xui.update_client(
-                        self.inbound.id,
-                        self._spec(
-                            order.user_id, sub["xui_email"], sub["password"], sub["sub_id"],
-                            sub["quota_bytes"], sub["expiry_ms"], order.plan.devices,
-                            enable=True, comment=order.plan.id,
-                        ),
+                    with contextlib.suppress(PanelAPIError):
+                        sub = await self._refresh_pending_expiry(sub)
+                    spec = self._spec(
+                        order.user_id, sub["xui_email"], sub["password"], sub["sub_id"],
+                        sub["quota_bytes"], sub["expiry_ms"], order.plan.devices,
+                        enable=True, comment=order.plan.id,
                     )
+                    try:
+                        await self.xui.update_client(self.inbound.id, spec)
+                    except PanelAPIError:
+                        await self.xui.add_client(self.inbound.id, spec)
                     await self._replicate_extra_panels(
                         "update", tg_id=order.user_id, email=sub["xui_email"],
                         password=sub["password"], sub_id=sub["sub_id"],
