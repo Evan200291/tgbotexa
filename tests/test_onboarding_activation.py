@@ -33,7 +33,7 @@ async def test_startup_repairs_existing_sg_panel_http_url(db, xui, clock):
     svc = Service(db, xui, inbound_remark="exabytetgbot", server_host="sgsep.lhpvpn.online",
                   clock=clock)
     await svc.startup()
-    row = await db.fetchone("SELECT enabled FROM panels WHERE id=1")
+    row = await db.fetchone("SELECT enabled, base_url FROM panels WHERE id=1")
     assert row["enabled"] == 0
     await svc.startup()
     assert (await db.fetchone("SELECT base_url FROM panels WHERE id=1"))["base_url"] == row["base_url"]
