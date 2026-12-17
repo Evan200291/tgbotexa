@@ -245,6 +245,28 @@ def reply_menu_kb(
             input_field_placeholder="Admin မီနူးမှ ရွေးပါ",
         )
 
+    if is_reseller:
+        rows = [
+            [
+                KeyboardButton(text="⚡ Key အသစ် ထုတ်မည်"),
+                KeyboardButton(text="📋 ရောင်းပြီး Key များ"),
+            ],
+            [
+                KeyboardButton(text=t("btn_reseller_panel")),
+                KeyboardButton(text=t("btn_guide")),
+            ],
+            [
+                KeyboardButton(text=t("exabyte_btn_support")),
+            ],
+        ]
+        return ReplyKeyboardMarkup(
+            keyboard=rows,
+            resize_keyboard=True,
+            is_persistent=True,
+            one_time_keyboard=False,
+            input_field_placeholder="Reseller မီနူးမှ ရွေးပါ",
+        )
+
     rows = [
         [
             KeyboardButton(text=t("btn_trial")),
@@ -263,15 +285,9 @@ def reply_menu_kb(
         rows.append([
             KeyboardButton(text=t("btn_guide")),
         ])
-    if is_reseller:
-        rows.append([
-            KeyboardButton(text=t("btn_reseller_panel")),
-            KeyboardButton(text=t("exabyte_btn_support")),
-        ])
-    else:
-        rows.append([
-            KeyboardButton(text=t("exabyte_btn_support")),
-        ])
+    rows.append([
+        KeyboardButton(text=t("exabyte_btn_support")),
+    ])
     return ReplyKeyboardMarkup(
         keyboard=rows,
         resize_keyboard=True,
@@ -342,10 +358,10 @@ def format_reseller_panel_message(balance_mmk: int, key_count: int) -> str:
 def reseller_panel_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text="⚡ Key အသစ် ထုတ်ယူမည် (1–12 လ)", callback_data="res:buy")],
+            [InlineKeyboardButton(text="⚡ Key အသစ် ထုတ်မည်", callback_data="res:buy")],
             [
                 InlineKeyboardButton(
-                    text="📋 ထုတ်ယူထားသော Key များ (History)", callback_data="res:history:0"
+                    text="📋 ရောင်းပြီး Key များ (Sold Keys)", callback_data="res:history:0"
                 )
             ],
             [InlineKeyboardButton(text=t("back"), callback_data="nav:home")],
@@ -353,28 +369,46 @@ def reseller_panel_kb() -> InlineKeyboardMarkup:
     )
 
 
-def reseller_buy_kb() -> InlineKeyboardMarkup:
-    unlim = P.reseller_plans_in("vpn")
-    gb = P.reseller_plans_in("vpn_gb")
+def reseller_type_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="🟢 Unlimited Plan (Device 1 လုံး)", callback_data="res:type:vpn"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="🟩 GB Limit Plan (Device Limit မရှိ)", callback_data="res:type:vpn_gb"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="📋 ရောင်းပြီး Key များ (Sold Keys)", callback_data="res:history:0"
+                )
+            ],
+            [InlineKeyboardButton(text="⬅️ Reseller Panel", callback_data="nav:reseller")],
+        ]
+    )
+
+
+def reseller_duration_kb(category: str) -> InlineKeyboardMarkup:
+    plans = P.reseller_plans_in(category)
     rows: list[list[InlineKeyboardButton]] = []
-    for u_plan, g_plan in zip(unlim, gb, strict=False):
-        rows.append([
-            InlineKeyboardButton(
-                text=f"🟢 {u_plan.months}m Unlim ({u_plan.reseller_price_mmk:,})",
-                callback_data=f"res:extract:{u_plan.id}",
-            ),
-            InlineKeyboardButton(
-                text=f"🟩 {g_plan.months}m {g_plan.quota_gb}GB ({g_plan.reseller_price_mmk:,})",
-                callback_data=f"res:extract:{g_plan.id}",
-            ),
-        ])
-    rows.append([
-        InlineKeyboardButton(
-            text="📋 ထုတ်ယူထားသော Key များ (History)", callback_data="res:history:0"
+    icon = "🟢" if category == "vpn" else "🟩"
+    for p in plans:
+        label = (
+            f"{icon} {p.months} လ (Unlimited) — {fmt_mmk(p.reseller_price_mmk)}"
+            if p.unlimited
+            else f"{icon} {p.months} လ ({p.quota_gb} GB) — {fmt_mmk(p.reseller_price_mmk)}"
         )
-    ])
-    rows.append([InlineKeyboardButton(text="⬅️ Reseller Panel", callback_data="nav:reseller")])
+        rows.append([InlineKeyboardButton(text=label, callback_data=f"res:extract:{p.id}")])
+    rows.append([InlineKeyboardButton(text="⬅️ အမျိုးအစား ပြန်ရွေးမည်", callback_data="res:buy")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def reseller_buy_kb() -> InlineKeyboardMarkup:
+    return reseller_type_kb()
 
 
 def format_reseller_history_message(

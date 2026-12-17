@@ -1111,7 +1111,7 @@ class Service:
             "FROM subscriptions s "
             "LEFT JOIN orders o ON o.user_id = s.user_id AND o.target_sub_id = s.id "
             "  AND o.state = 'approved' "
-            "WHERE s.user_id = ? "
+            "WHERE s.user_id = ? AND s.kind = 'paid' "
             "ORDER BY s.created_at DESC, s.id DESC LIMIT ?",
             (tg_id, limit),
         )

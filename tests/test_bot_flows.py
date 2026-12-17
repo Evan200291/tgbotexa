@@ -505,10 +505,14 @@ async def test_reseller_admin_setup_and_balance_purchase(svc: Service, tmp_path)
     # Reseller receives notification immediately
     assert "Reseller အဖြစ် သတ်မှတ်" in session.last_text(reseller_id)
 
-    # Reseller opens Reseller Panel -> sees 1-12m plans @ 2,300 ks/month
+    # Reseller opens Reseller Panel -> Step 1 (choose type) -> Step 2 (choose duration)
     await tap(reseller_id, "nav:reseller")
     panel_txt = session.last_text(reseller_id)
     assert "2,300 ကျပ်" in panel_txt and "13,800 ကျပ်" in panel_txt and "27,600 ကျပ်" in panel_txt
+    await tap(reseller_id, "res:buy")
+    assert "Step 1/2" in session.last_text(reseller_id)
+    await tap(reseller_id, "res:type:vpn_gb")
+    assert "Step 2/2" in session.last_text(reseller_id)
 
     # Reseller extracts 1m Unlimited (2,300 ks) -> balance goes negative (-2,300)
     await tap(reseller_id, "res:extract:vpn_1m")

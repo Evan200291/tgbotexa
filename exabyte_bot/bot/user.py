@@ -33,8 +33,10 @@ from .messages import (
     plans_kb,
     reply_menu_kb,
     reseller_buy_kb,
+    reseller_duration_kb,
     reseller_history_kb,
     reseller_panel_kb,
+    reseller_type_kb,
     support_kb,
 )
 
@@ -266,6 +268,43 @@ def build_user_router() -> Router:
             reply_markup=reseller_panel_kb(),
         )
 
+    @r.message(F.text == "⚡ Key အသစ် ထုတ်မည်")
+    async def msg_reseller_buy(msg: Message, svc: Service, state: FSMContext) -> None:
+        await state.clear()
+        uid = msg.from_user.id if msg.from_user else msg.chat.id
+        res = await svc.get_reseller_info(uid)
+        if not res["is_reseller"]:
+            await msg.answer(
+                branded(t("reseller_not_allowed")), parse_mode="HTML", reply_markup=back_home_kb()
+            )
+            return
+        bal = res["balance_mmk"]
+        bal_note = f"{res['balance_text']} (ကြွေးကျန်)" if bal < 0 else res["balance_text"]
+        text = branded(
+            "⚡ <b>Key အသစ် ထုတ်ယူရန် — Step 1/2</b>\n"
+            f"• 💰 လက်ကျန်ငွေ: <b>{bal_note}</b>\n"
+            "• 🏷️ Reseller နှုန်းထား: <b>1 လ = 2,300 ကျပ်</b>\n\n"
+            "ထုတ်ယူလိုသော <b>Plan အမျိုးအစား</b> ကို ရွေးချယ်ပါ—"
+        )
+        await msg.answer(text, parse_mode="HTML", reply_markup=reseller_type_kb())
+
+    @r.message(F.text == "📋 ရောင်းပြီး Key များ")
+    async def msg_reseller_history(msg: Message, svc: Service, state: FSMContext) -> None:
+        await state.clear()
+        uid = msg.from_user.id if msg.from_user else msg.chat.id
+        res = await svc.get_reseller_info(uid)
+        if not res["is_reseller"]:
+            await msg.answer(
+                branded(t("reseller_not_allowed")), parse_mode="HTML", reply_markup=back_home_kb()
+            )
+            return
+        items = await svc.list_reseller_history(uid, limit=200)
+        await msg.answer(
+            format_reseller_history_message(items, res["balance_mmk"], 0),
+            parse_mode="HTML",
+            reply_markup=reseller_history_kb(items, 0),
+        )
+
     @r.callback_query(F.data == "nav:reseller")
     async def cb_reseller_panel(cb: CallbackQuery, svc: Service, state: FSMContext, bot: Bot) -> None:
         await state.clear()
@@ -306,12 +345,46 @@ def build_user_router() -> Router:
         bal = res["balance_mmk"]
         bal_note = f"{res['balance_text']} (ကြွေးကျန်)" if bal < 0 else res["balance_text"]
         text = branded(
-            "⚡ <b>Reseller Key ထုတ်ယူရန် (1–12 လ)</b>\n"
+            "⚡ <b>Key အသစ် ထုတ်ယူရန် — Step 1/2</b>\n"
             f"• 💰 လက်ကျန်ငွေ: <b>{bal_note}</b>\n"
-            "• 🏷️ 1 လ = <b>2,300 ကျပ်</b> (တစ်ချက်နှိပ်ရုံဖြင့် Key ချက်ချင်း ထုတ်ပေးပါမည်)\n\n"
-            "ထုတ်ယူလိုသော Package ကို ရွေးချယ်ပါ—"
+            "• 🏷️ Reseller နှုန်းထား: <b>1 လ = 2,300 ကျပ်</b>\n\n"
+            "ထုတ်ယူလိုသော <b>Plan အမျိုးအစား</b> ကို ရွေးချယ်ပါ—"
         )
         await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=reseller_buy_kb())
+
+    @r.callback_query(F.data.startswith("res:type:"))
+    async def cb_reseller_choose_duration(cb: CallbackQuery, svc: Service, bot: Bot) -> None:
+        await cb.answer()
+        uid = cb.from_user.id
+        chat_id = cb.message.chat.id if cb.message else uid
+        res = await svc.get_reseller_info(uid)
+        if not res["is_reseller"]:
+            await bot.send_message(
+                chat_id,
+                branded(t("reseller_not_allowed")),
+                parse_mode="HTML",
+                reply_markup=back_home_kb(),
+            )
+            return
+        category = (cb.data or "").split(":", 2)[2]
+        if category not in ("vpn", "vpn_gb"):
+            return
+        bal = res["balance_mmk"]
+        bal_note = f"{res['balance_text']} (ကြွေးကျန်)" if bal < 0 else res["balance_text"]
+        title = (
+            "🟢 <b>Unlimited Plan (Device 1 လုံး)</b>"
+            if category == "vpn"
+            else "🟩 <b>GB Limit Plan (Device Limit မရှိ)</b>"
+        )
+        text = branded(
+            f"⚡ <b>Key အသစ် ထုတ်ယူရန် — Step 2/2</b>\n"
+            f"• အမျိုးအစား: {title}\n"
+            f"• 💰 လက်ကျန်ငွေ: <b>{bal_note}</b>\n\n"
+            "ထုတ်ယူလိုသော <b>လအရေအတွက် (1–12 လ)</b> ကို ရွေးချယ်ပါ—"
+        )
+        await bot.send_message(
+            chat_id, text, parse_mode="HTML", reply_markup=reseller_duration_kb(category)
+        )
 
     @r.callback_query(F.data.startswith("res:extract:"))
     async def cb_reseller_extract(
