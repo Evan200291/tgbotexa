@@ -29,6 +29,7 @@ import qrcode
 log = logging.getLogger(__name__)
 
 API = "/panel/api/inbounds"
+CLIENTS_API = "/panel/api/clients"
 _CSRF_META_RE = re.compile(
     r'<meta\s+name=["\']csrf-token["\']\s+content=["\']([^"\']+)["\']',
     re.IGNORECASE,
@@ -202,6 +203,7 @@ class XUIClient:
         self._login_lock = asyncio.Lock()
         self._logged_in = False
         self._csrf_token: str | None = None
+        self._use_v3_clients = False
         # follow_redirects=False: a redirect to the login page means "session expired".
         self._http = httpx.AsyncClient(
             base_url=base_url.rstrip("/"),
@@ -222,6 +224,7 @@ class XUIClient:
         path: str,
         data: dict[str, Any] | None = None,
         *,
+        json_body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         """One HTTP call with retry/backoff on network errors and 5xx."""
@@ -232,7 +235,7 @@ class XUIClient:
         for attempt in range(self._retries):
             try:
                 resp = await self._http.request(
-                    method, path, data=data, headers=req_headers or None
+                    method, path, data=data, json=json_body, headers=req_headers or None
                 )
                 if "x-csrf-token" in resp.headers:
                     self._csrf_token = resp.headers["x-csrf-token"]
@@ -279,14 +282,21 @@ class XUIClient:
                 await self._refresh_csrf_from("/panel/")
             self._logged_in = True
 
-    async def _api(self, method: str, path: str, data: dict[str, Any] | None = None) -> Any:
+    async def _api(
+        self,
+        method: str,
+        path: str,
+        data: dict[str, Any] | None = None,
+        *,
+        json_body: dict[str, Any] | None = None,
+    ) -> Any:
         if not self._logged_in:
             await self.login()
-        resp = await self._send(method, path, data)
+        resp = await self._send(method, path, data, json_body=json_body)
         # Expired session: 401/403, redirect to login, or 404 (newer 3X-UI hides the API).
         if resp.status_code in (401, 403, 404) or resp.is_redirect:
             await self.login()
-            resp = await self._send(method, path, data)
+            resp = await self._send(method, path, data, json_body=json_body)
         if resp.status_code != 200:
             raise PanelAPIError(f"panel HTTP {resp.status_code} on {_safe_path(path)}")
         body = _json(resp)
@@ -315,26 +325,74 @@ class XUIClient:
 
     # ---------------- clients ----------------
     async def add_client(self, inbound_id: int, spec: ClientSpec) -> None:
-        await self._api("POST", f"{API}/addClient", _client_form(inbound_id, spec))
+        if not self._use_v3_clients:
+            try:
+                await self._api("POST", f"{API}/addClient", _client_form(inbound_id, spec))
+                return
+            except PanelAPIError as exc:
+                if "HTTP 404" not in str(exc):
+                    raise
+                self._use_v3_clients = True
+        await self._api(
+            "POST",
+            f"{CLIENTS_API}/add",
+            json_body={"inboundIds": [inbound_id], "client": spec.to_panel()},
+        )
 
     async def update_client(self, inbound_id: int, spec: ClientSpec) -> None:
-        # For Shadowsocks the client identifier in the URL is the email.
-        await self._api("POST", f"{API}/updateClient/{quote(spec.email)}",
-                        _client_form(inbound_id, spec))
+        if not self._use_v3_clients:
+            try:
+                # For Shadowsocks the client identifier in the URL is the email.
+                await self._api(
+                    "POST",
+                    f"{API}/updateClient/{quote(spec.email)}",
+                    _client_form(inbound_id, spec),
+                )
+                return
+            except PanelAPIError as exc:
+                if "HTTP 404" not in str(exc):
+                    raise
+                self._use_v3_clients = True
+        await self._api(
+            "POST",
+            f"{CLIENTS_API}/update/{quote(spec.email)}",
+            json_body=spec.to_panel(),
+        )
 
     async def delete_client(self, inbound_id: int, email: str, *, missing_ok: bool = True) -> None:
         try:
-            await self._api("POST", f"{API}/{inbound_id}/delClient/{quote(email)}")
+            if not self._use_v3_clients:
+                try:
+                    await self._api("POST", f"{API}/{inbound_id}/delClient/{quote(email)}")
+                    return
+                except PanelAPIError as exc:
+                    if "HTTP 404" not in str(exc):
+                        raise
+                    self._use_v3_clients = True
+            await self._api("POST", f"{CLIENTS_API}/del/{quote(email)}?keepTraffic=0")
         except PanelAPIError:
             if not missing_ok:
                 raise
 
     async def reset_traffic(self, inbound_id: int, email: str) -> None:
-        await self._api("POST", f"{API}/{inbound_id}/resetClientTraffic/{quote(email)}")
+        if not self._use_v3_clients:
+            try:
+                await self._api("POST", f"{API}/{inbound_id}/resetClientTraffic/{quote(email)}")
+                return
+            except PanelAPIError as exc:
+                if "HTTP 404" not in str(exc):
+                    raise
+                self._use_v3_clients = True
+        await self._api("POST", f"{CLIENTS_API}/resetTraffic/{quote(email)}")
 
     async def get_traffic(self, email: str) -> Traffic | None:
-        obj = await self._api("GET", f"{API}/getClientTraffics/{quote(email)}")
-        return _traffic(obj) if obj else None
+        try:
+            obj = await self._api("GET", f"{API}/getClientTraffics/{quote(email)}")
+            return _traffic(obj) if obj else None
+        except PanelAPIError as exc:
+            if "HTTP 404" not in str(exc):
+                raise
+            return None
 
 
 def _client_form(inbound_id: int, spec: ClientSpec) -> dict[str, str]:

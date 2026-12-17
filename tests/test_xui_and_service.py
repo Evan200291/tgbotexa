@@ -371,10 +371,30 @@ async def test_xui_v3_csrf_login_and_api_calls():
             if "3x-ui=authed_cookie" not in cookie or tok != "tok_authed":
                 return httpx.Response(403)
             return httpx.Response(200, json={"success": True, "obj": []})
+        if path == "/sec/panel/api/clients/add" and req.method == "POST":
+            if "3x-ui=authed_cookie" not in cookie or tok != "tok_authed":
+                return httpx.Response(403)
+            return httpx.Response(200, json={"success": True})
+        if path == "/sec/panel/api/clients/update/alice-1234" and req.method == "POST":
+            return httpx.Response(200, json={"success": True})
+        if path == "/sec/panel/api/clients/del/alice-1234" and req.method == "POST":
+            return httpx.Response(200, json={"success": True})
+        if path == "/sec/panel/api/clients/resetTraffic/alice-1234" and req.method == "POST":
+            return httpx.Response(200, json={"success": True})
         return httpx.Response(404)
+
+    from exabyte_bot.xui import ClientSpec
 
     client = XUIClient("http://mock/sec", "u", "p", transport=httpx.MockTransport(handler))
     try:
         assert await client.list_inbounds() == []
+        spec = ClientSpec(
+            email="alice-1234", password="pw", method="aes-256-gcm",
+            total_bytes=0, expiry_ms=0, limit_ip=1, enable=True, tg_id=1, sub_id="sub1",
+        )
+        await client.add_client(4, spec)
+        await client.update_client(4, spec)
+        await client.reset_traffic(4, "alice-1234")
+        await client.delete_client(4, "alice-1234", missing_ok=False)
     finally:
         await client.aclose()
