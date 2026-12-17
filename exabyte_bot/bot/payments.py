@@ -77,8 +77,8 @@ def build_payments_router() -> Router:
         await state.set_state(PaymentStates.waiting_screenshot)
         await state.update_data(order_code=order.code)
         res = await svc.get_reseller_info(uid)
-        can_pay_bal = res["balance_mmk"] >= order.amount and (
-            res["is_reseller"] or res["balance_mmk"] > 0
+        can_pay_bal = bool(res["is_reseller"]) or (
+            res["balance_mmk"] >= order.amount and res["balance_mmk"] > 0
         )
         await bot.send_message(
             chat_id,
@@ -236,6 +236,7 @@ def build_payments_router() -> Router:
             "reseller_paid_intro",
             code=order.code,
             plan_name=order.plan.name,
+            amount=order.amount_text,
             balance=fmt_mmk(new_bal),
         )
         await send_key_card(

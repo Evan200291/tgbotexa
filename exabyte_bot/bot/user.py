@@ -23,6 +23,8 @@ from .messages import (
     branded,
     format_key_message,
     format_plans_message,
+    format_reseller_history_message,
+    format_reseller_panel_message,
     format_usage_message,
     guide_menu_kb,
     key_kb,
@@ -30,6 +32,9 @@ from .messages import (
     main_menu_kb,
     plans_kb,
     reply_menu_kb,
+    reseller_buy_kb,
+    reseller_history_kb,
+    reseller_panel_kb,
     support_kb,
 )
 
@@ -52,7 +57,7 @@ async def send_welcome(bot: Bot, chat_id: int, svc: Service, settings: Settings,
         chat_id,
         branded(body),
         parse_mode="HTML",
-        reply_markup=reply_menu_kb(settings),
+        reply_markup=reply_menu_kb(settings, is_reseller=bool(res["is_reseller"])),
     )
 
 
@@ -223,8 +228,151 @@ def build_user_router() -> Router:
             if res["is_reseller"]:
                 body += "\n" + t("reseller_wallet_banner", balance=res["balance_text"])
             await cb.message.answer(
-                branded(body), parse_mode="HTML", reply_markup=main_menu_kb(settings)
+                branded(body),
+                parse_mode="HTML",
+                reply_markup=main_menu_kb(settings, is_reseller=bool(res["is_reseller"])),
             )
+
+    @r.message(F.text == t("btn_reseller_panel"))
+    async def msg_reseller_panel(
+        msg: Message, svc: Service, state: FSMContext
+    ) -> None:
+        await state.clear()
+        uid = msg.from_user.id if msg.from_user else msg.chat.id
+        res = await svc.get_reseller_info(uid)
+        if not res["is_reseller"]:
+            await msg.answer(
+                branded(t("reseller_not_allowed")), parse_mode="HTML", reply_markup=back_home_kb()
+            )
+            return
+        hist = await svc.list_reseller_history(uid, limit=200)
+        await msg.answer(
+            format_reseller_panel_message(res["balance_mmk"], len(hist)),
+            parse_mode="HTML",
+            reply_markup=reseller_panel_kb(),
+        )
+
+    @r.callback_query(F.data == "nav:reseller")
+    async def cb_reseller_panel(cb: CallbackQuery, svc: Service, state: FSMContext, bot: Bot) -> None:
+        await state.clear()
+        await cb.answer()
+        uid = cb.from_user.id
+        chat_id = cb.message.chat.id if cb.message else uid
+        res = await svc.get_reseller_info(uid)
+        if not res["is_reseller"]:
+            await bot.send_message(
+                chat_id,
+                branded(t("reseller_not_allowed")),
+                parse_mode="HTML",
+                reply_markup=back_home_kb(),
+            )
+            return
+        hist = await svc.list_reseller_history(uid, limit=200)
+        await bot.send_message(
+            chat_id,
+            format_reseller_panel_message(res["balance_mmk"], len(hist)),
+            parse_mode="HTML",
+            reply_markup=reseller_panel_kb(),
+        )
+
+    @r.callback_query(F.data == "res:buy")
+    async def cb_reseller_buy(cb: CallbackQuery, svc: Service, bot: Bot) -> None:
+        await cb.answer()
+        uid = cb.from_user.id
+        chat_id = cb.message.chat.id if cb.message else uid
+        res = await svc.get_reseller_info(uid)
+        if not res["is_reseller"]:
+            await bot.send_message(
+                chat_id,
+                branded(t("reseller_not_allowed")),
+                parse_mode="HTML",
+                reply_markup=back_home_kb(),
+            )
+            return
+        bal = res["balance_mmk"]
+        bal_note = f"{res['balance_text']} (ကြွေးကျန်)" if bal < 0 else res["balance_text"]
+        text = branded(
+            "⚡ <b>Reseller Key ထုတ်ယူရန် (1–12 လ)</b>\n"
+            f"• 💰 လက်ကျန်ငွေ: <b>{bal_note}</b>\n"
+            "• 🏷️ 1 လ = <b>2,300 ကျပ်</b> (တစ်ချက်နှိပ်ရုံဖြင့် Key ချက်ချင်း ထုတ်ပေးပါမည်)\n\n"
+            "ထုတ်ယူလိုသော Package ကို ရွေးချယ်ပါ—"
+        )
+        await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=reseller_buy_kb())
+
+    @r.callback_query(F.data.startswith("res:extract:"))
+    async def cb_reseller_extract(
+        cb: CallbackQuery, svc: Service, settings: Settings, bot: Bot
+    ) -> None:
+        await cb.answer()
+        uid = cb.from_user.id
+        chat_id = cb.message.chat.id if cb.message else uid
+        plan_id = (cb.data or "").split(":", 2)[2]
+        try:
+            order, kv, new_bal = await svc.reseller_extract_key(uid, plan_id)
+        except ServiceError as e:
+            await bot.send_message(
+                chat_id, branded(e.message()), parse_mode="HTML", reply_markup=reseller_panel_kb()
+            )
+            return
+        except (PanelUnavailable, XUIError):
+            await bot.send_message(
+                chat_id, branded(t("panel_down")), parse_mode="HTML", reply_markup=reseller_panel_kb()
+            )
+            return
+        from ..util import fmt_mmk
+        intro = t(
+            "reseller_paid_intro",
+            code=order.code,
+            plan_name=order.plan.name,
+            amount=order.amount_text,
+            balance=fmt_mmk(new_bal),
+        )
+        await send_key_card(bot, chat_id, kv, svc.now(), intro=intro, svc=svc, settings=settings)
+
+    @r.callback_query(F.data.startswith("res:history:"))
+    async def cb_reseller_history(cb: CallbackQuery, svc: Service, bot: Bot) -> None:
+        await cb.answer()
+        uid = cb.from_user.id
+        chat_id = cb.message.chat.id if cb.message else uid
+        res = await svc.get_reseller_info(uid)
+        if not res["is_reseller"]:
+            await bot.send_message(
+                chat_id,
+                branded(t("reseller_not_allowed")),
+                parse_mode="HTML",
+                reply_markup=back_home_kb(),
+            )
+            return
+        try:
+            page = max(0, int((cb.data or "").split(":", 2)[2]))
+        except (IndexError, ValueError):
+            page = 0
+        items = await svc.list_reseller_history(uid, limit=200)
+        await bot.send_message(
+            chat_id,
+            format_reseller_history_message(items, res["balance_mmk"], page),
+            parse_mode="HTML",
+            reply_markup=reseller_history_kb(items, page),
+        )
+
+    @r.callback_query(F.data.startswith("res:key:"))
+    async def cb_reseller_key_detail(
+        cb: CallbackQuery, svc: Service, settings: Settings, bot: Bot
+    ) -> None:
+        await cb.answer()
+        uid = cb.from_user.id
+        chat_id = cb.message.chat.id if cb.message else uid
+        try:
+            kid = int((cb.data or "").split(":", 2)[2])
+        except (IndexError, ValueError):
+            return
+        kv = await svc.get_key(uid, kid)
+        if kv is None:
+            await bot.send_message(
+                chat_id, branded(t("no_key")), parse_mode="HTML", reply_markup=reseller_panel_kb()
+            )
+            return
+        await send_key_card(bot, chat_id, kv, svc.now(), svc=svc, settings=settings)
 
     @r.callback_query(F.data == "nav:trial")
     async def cb_trial(cb: CallbackQuery, svc: Service, settings: Settings, bot: Bot) -> None:

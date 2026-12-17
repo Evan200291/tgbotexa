@@ -464,6 +464,7 @@ def create_webapp(
             "reseller_paid_intro",
             code=order.code,
             plan_name=order.plan.name,
+            amount=order.amount_text,
             balance=fmt_mmk(new_bal),
         )
         if bot is not None and kv is not None:
@@ -815,7 +816,7 @@ def create_webapp(
                     branded(
                         f"💼 <b>သင့်အကောင့်ကို Reseller အဖြစ် သတ်မှတ်ပြီး Balance ဖြည့်ပေးပြီးပါပြီ!</b>\n\n"
                         f"💰 လက်ရှိ လက်ကျန်ငွေ: <b>{res['balance_text']}</b>\n"
-                        f"🏷️ Reseller အထူးနှုန်း: <b>1 လ = 2,400 ကျပ်</b> ဖြင့် ချက်ချင်း ဝယ်ယူနိုင်ပါပြီ။"
+                        f"🏷️ Reseller အထူးနှုန်း: <b>1 လ = 2,300 ကျပ်</b> ဖြင့် 1–12 လ Package အားလုံးကို ချက်ချင်း ထုတ်ယူနိုင်ပါပြီ။"
                     ),
                     parse_mode="HTML",
                 )

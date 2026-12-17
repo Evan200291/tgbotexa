@@ -352,10 +352,10 @@
       document.getElementById("co-kbz-name").textContent = payName;
 
       if (payBalBtn) {
-        if (Number(st.balance_mmk || 0) >= Number(ord.amount || 0) && Number(ord.amount || 0) > 0) {
+        if ((st.is_reseller || Number(st.balance_mmk || 0) >= Number(ord.amount || 0)) && Number(ord.amount || 0) > 0) {
           payBalBtn.classList.remove("hidden");
           payBalBtn.textContent =
-            "⚡ လက်ကျန်ငွေဖြင့် ချက်ချင်းဝယ်မည် (-" + ord.amount_text + ")";
+            "⚡ Balance ဖြင့် ချက်ချင်းထုတ်မည် (-" + ord.amount_text + ")";
         } else {
           payBalBtn.classList.add("hidden");
         }

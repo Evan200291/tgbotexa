@@ -32,6 +32,7 @@ from .util import (
     MS_PER_DAY,
     Clock,
     days_left,
+    fmt_date,
     fmt_duration_my,
     fmt_mmk,
     from_ms,
@@ -239,30 +240,14 @@ class Service:
         return self._inbound
 
     async def startup(self) -> Inbound | None:
-        # SG's panel on port 8080 serves HTTP. Repair rows created by older
-        # releases, which registered this specific endpoint as HTTPS.
-        await self.db.execute(
-            "UPDATE panels SET base_url='http' || substr(base_url, 6), verify_tls=0 "
-            "WHERE server_host=? AND base_url LIKE ?",
-            ("sgsep.lhpvpn.online", "https://sgsep.lhpvpn.online:8080/%"),
-        )
+        # Single-server sgsep mode: if sgsep is the primary server, disable any
+        # legacy secondary panel rows so users never receive duplicate keys.
+        if self.server_host == "sgsep.lhpvpn.online":
+            await self.db.execute(
+                "UPDATE panels SET enabled=0 WHERE server_host=?",
+                ("sgsep.lhpvpn.online",),
+            )
         await self._refresh_panels_cache()
-        if self.server_host == "tpone.lhpvpn.online" and not any(
-            p.get("server_host") == "sgsep.lhpvpn.online" for p in self._panels_cache.values()
-        ):
-            with contextlib.suppress(Exception):
-                sg_host = "sgsep.lhpvpn.online"
-                sg_path = "DV5nsBNEH" + "PECsIN95s"
-                await self.add_panel(
-                    0,
-                    name="Singapore (SG)",
-                    base_url=f"http://{sg_host}:8080/{sg_path}",
-                    username=self.xui.username,
-                    password=self.xui.password,
-                    server_host=sg_host,
-                    inbound_remark="exabytedigital_sg_bot",
-                    verify_tls=False,
-                )
         try:
             return await self._ensure_inbound()
         except (PanelUnavailable, PanelAuthError) as exc:
@@ -438,9 +423,9 @@ class Service:
             row = await self.db.fetchone("SELECT * FROM users WHERE telegram_id=?", (tg_id,))
             cur_bal = int(row["balance_mmk"] or 0) if row else 0
             if set_balance_mmk is not None:
-                new_bal = max(0, int(set_balance_mmk))
+                new_bal = int(set_balance_mmk)
             else:
-                new_bal = max(0, cur_bal + int(add_balance_mmk))
+                new_bal = cur_bal + int(add_balance_mmk)
             if row is None:
                 await self.db.execute(
                     "INSERT INTO users(telegram_id, username, first_name, is_reseller, "
@@ -588,15 +573,20 @@ class Service:
         pid = int(row["panel_id"]) if "panel_id" in keys and row["panel_id"] is not None else 0
         ms = bool(row["multi_server"]) if "multi_server" in keys else True
         links: list[dict[str, Any]] = []
+        seen_hosts: set[str] = set()
         if self._inbound is not None:
             links.append({
                 "panel_id": 0,
-                "name": "Server 1 (Primary)",
+                "name": "Singapore (SG)" if self.server_host == "sgsep.lhpvpn.online" else "Server 1 (Primary)",
                 "host": self.server_host,
                 "link": self.link_for(pw, email, 0),
             })
+            seen_hosts.add(self.server_host.lower())
         extra = await self.db.fetchall("SELECT * FROM panels WHERE enabled=1 ORDER BY id")
         for idx, p in enumerate(extra, start=2):
+            phost = str(p["server_host"] or "")
+            if phost.lower() in seen_hosts:
+                continue
             ib = Inbound(
                 id=int(p["inbound_id"]),
                 remark=p["inbound_remark"],
@@ -607,9 +597,10 @@ class Service:
             links.append({
                 "panel_id": int(p["id"]),
                 "name": p["name"] or f"Server {idx}",
-                "host": p["server_host"],
-                "link": build_ss_link(ib, pw, p["server_host"], f"Exabyte-{p['name']}-{email}"),
+                "host": phost,
+                "link": build_ss_link(ib, pw, phost, f"Exabyte-{p['name']}-{email}"),
             })
+            seen_hosts.add(phost.lower())
         if not ms:
             filtered = [item for item in links if item["panel_id"] == pid]
             return filtered if filtered else [links[0]]
@@ -1017,7 +1008,7 @@ class Service:
                 raise OrderBadState()
 
     async def pay_order_with_balance(self, tg_id: int, code: str) -> tuple[Order, KeyView, int]:
-        """Instant checkout for Resellers using their pre-added wallet balance."""
+        """Instant checkout for Resellers using wallet balance (resellers may go negative)."""
         await self._ensure_inbound()
         async with self._lock(tg_id):
             order = await self._order(code)
@@ -1025,8 +1016,9 @@ class Service:
                 raise OrderNotFound()
             if order.state != "pending_payment":
                 raise OrderBadState()
+            is_res = await self.is_reseller(tg_id)
             cur_bal = await self.get_balance(tg_id)
-            if cur_bal < order.amount:
+            if not is_res and cur_bal < order.amount:
                 raise InsufficientBalance(required=order.amount, balance=cur_bal)
             kv = await self._apply_plan(
                 tg_id,
@@ -1043,19 +1035,108 @@ class Service:
                 )
                 await tx.execute(
                     "UPDATE orders SET state='approved', screenshot_file_id='reseller-wallet',"
-                    " submitted_at=?, reviewed_at=?, reviewed_by=?, updated_at=? WHERE code=?",
-                    (now, now, tg_id, now, code),
+                    " target_sub_id=?, submitted_at=?, reviewed_at=?, reviewed_by=?, updated_at=?"
+                    " WHERE code=?",
+                    (kv.id, now, now, tg_id, now, code),
                 )
         await self.db.audit(
             tg_id,
             "reseller_balance_pay",
             code,
-            {"plan": order.plan_id, "amount": order.amount, "new_balance": new_bal},
+            {"plan": order.plan_id, "amount": order.amount, "new_balance": new_bal, "key": kv.email},
             self._now_ms(),
         )
         updated_order = await self._order(code)
         assert updated_order is not None
         return updated_order, kv, new_bal
+
+    async def reseller_extract_key(self, tg_id: int, plan_id: str) -> tuple[Order, KeyView, int]:
+        """1-tap Reseller key extraction (supports 1-12 month plans & negative balance)."""
+        await self._ensure_inbound()
+        plan = get_plan(plan_id, exabyte=self.exabyte_plans, reseller=True)
+        if plan is None:
+            raise UnknownPlan()
+        async with self._lock(tg_id):
+            if not await self.is_reseller(tg_id):
+                raise ServiceError("reseller_not_allowed")
+            cur_bal = await self.get_balance(tg_id)
+            amount = plan.price_for(is_reseller=True)
+            kv = await self._apply_plan(tg_id, plan, target_sub_id=0, panel_id=0)
+            now = self._now_ms()
+            new_bal = cur_bal - amount
+            code = new_order_code()
+            for _ in range(5):
+                try:
+                    async with self.db.transaction() as tx:
+                        await tx.execute(
+                            "UPDATE users SET balance_mmk=? WHERE telegram_id=?",
+                            (new_bal, tg_id),
+                        )
+                        await tx.execute(
+                            "INSERT INTO orders(code, user_id, plan_id, amount, state,"
+                            " screenshot_file_id, target_sub_id, panel_id,"
+                            " created_at, submitted_at, reviewed_at, reviewed_by, updated_at)"
+                            " VALUES (?,?,?,?,'approved','reseller-wallet',?,0,?,?,?,?,?)",
+                            (code, tg_id, plan.id, amount, kv.id, now, now, now, tg_id, now),
+                        )
+                    break
+                except aiosqlite.IntegrityError:
+                    code = new_order_code()
+        await self.db.audit(
+            tg_id,
+            "reseller_extract_key",
+            code,
+            {"plan": plan.id, "amount": amount, "new_balance": new_bal, "key": kv.email},
+            self._now_ms(),
+        )
+        order = await self._order(code)
+        assert order is not None
+        return order, kv, new_bal
+
+    async def list_reseller_history(self, tg_id: int, limit: int = 30) -> list[dict[str, Any]]:
+        """Return extracted keys for a reseller with exact extraction time, cost, and key status."""
+        await self._refresh_panels_cache()
+        rows = await self.db.fetchall(
+            "SELECT s.*, o.code AS order_code, o.amount AS order_amount "
+            "FROM subscriptions s "
+            "LEFT JOIN orders o ON o.user_id = s.user_id AND o.target_sub_id = s.id "
+            "  AND o.state = 'approved' "
+            "WHERE s.user_id = ? "
+            "ORDER BY s.created_at DESC, s.id DESC LIMIT ?",
+            (tg_id, limit),
+        )
+        now = self.now()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            kv = self._view(r)
+            plan = get_plan(kv.plan_id or "", exabyte=self.exabyte_plans, reseller=True)
+            created_ms = int(r["created_at"] or 0)
+            amt = (
+                int(r["order_amount"])
+                if r["order_amount"] is not None
+                else (plan.reseller_price_mmk if plan else 0)
+            )
+            out.append({
+                "key_id": kv.id,
+                "order_code": r["order_code"] or "-",
+                "email": kv.email,
+                "plan_id": kv.plan_id or kv.kind,
+                "plan_name": plan.name if plan else (kv.plan_id or kv.kind),
+                "months": plan.months if plan else 0,
+                "amount_mmk": amt,
+                "amount_text": fmt_mmk(amt),
+                "extracted_at_ms": created_ms,
+                "extracted_at_text": fmt_date(created_ms) if created_ms else "-",
+                "status": kv.status,
+                "unlimited": kv.unlimited,
+                "quota_bytes": kv.quota_bytes,
+                "used_bytes": kv.used_bytes,
+                "expiry_ms": kv.expiry_ms,
+                "expiry_date": fmt_date(kv.expiry_ms),
+                "days_left": days_left(kv.expiry_ms, now),
+                "link": kv.link,
+            })
+        return out
 
     async def attach_screenshot(self, tg_id: int, code: str, file_id: str,
                                 file_unique_id: str, *, is_admin: bool = False) -> Order:

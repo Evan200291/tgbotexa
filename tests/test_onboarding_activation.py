@@ -25,17 +25,16 @@ from tests.test_webapp_auth import FAKE_TOKEN
 
 async def test_startup_repairs_existing_sg_panel_http_url(db, xui, clock):
     await db.execute(
-        "INSERT INTO panels(name, base_url, username, password, server_host, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO panels(name, base_url, username, password, server_host, enabled, created_at) "
+        "VALUES (?, ?, ?, ?, ?, 1, ?)",
         ("Singapore (SG)", "https://sgsep.lhpvpn.online:8080/secret-path", "user", "pass",
          "sgsep.lhpvpn.online", 0),
     )
-    svc = Service(db, xui, inbound_remark="exabytetgbot", server_host="vpn.example.test",
+    svc = Service(db, xui, inbound_remark="exabytetgbot", server_host="sgsep.lhpvpn.online",
                   clock=clock)
     await svc.startup()
-    row = await db.fetchone("SELECT base_url, verify_tls FROM panels WHERE id=1")
-    assert row["base_url"] == "http://sgsep.lhpvpn.online:8080/secret-path"
-    assert row["verify_tls"] == 0
+    row = await db.fetchone("SELECT enabled FROM panels WHERE id=1")
+    assert row["enabled"] == 0
     await svc.startup()
     assert (await db.fetchone("SELECT base_url FROM panels WHERE id=1"))["base_url"] == row["base_url"]
 

@@ -135,9 +135,9 @@ def _user_manage_kb(
             ],
             [
                 res_toggle_btn,
-                InlineKeyboardButton(text="💰 +2,400", callback_data=f"adm:uact:bal2400:{uid}"),
-                InlineKeyboardButton(text="💰 +12,000", callback_data=f"adm:uact:bal12000:{uid}"),
-                InlineKeyboardButton(text="💰 +24,000", callback_data=f"adm:uact:bal24000:{uid}"),
+                InlineKeyboardButton(text="💰 +2,300", callback_data=f"adm:uact:bal2300:{uid}"),
+                InlineKeyboardButton(text="💰 +11,500", callback_data=f"adm:uact:bal11500:{uid}"),
+                InlineKeyboardButton(text="💰 +23,000", callback_data=f"adm:uact:bal23000:{uid}"),
             ],
             [
                 suspend_btn,
@@ -173,7 +173,7 @@ def _format_user_card(info: dict[str, Any]) -> str:
         key_summary=ksum,
         order_count=info["order_count"],
     )
-    res_status = "Yes (2,400 ကျပ်/လ)" if info.get("is_reseller") else "No"
+    res_status = "Yes (2,300 ကျပ်/လ)" if info.get("is_reseller") else "No"
     bal_txt = info.get("balance_text") or fmt_mmk(int(info.get("balance_mmk") or 0))
     base += f"\n• Reseller: <b>{res_status}</b>\n• လက်ကျန်ငွေ (Balance): <b>{bal_txt}</b>"
     return branded(base)
@@ -325,7 +325,7 @@ def build_admin_router() -> Router:
         chat_id = cb.message.chat.id if cb.message else cb.from_user.id
         resellers = await svc.list_resellers()
         lines = [
-            "💼 <b>Reseller စာရင်း (1 လ = 2,400 ကျပ်)</b>",
+            "💼 <b>Reseller စာရင်း (1 လ = 2,300 ကျပ်)</b>",
             f"စုစုပေါင်း Reseller: <b>{len(resellers)} ဦး</b>",
             "",
         ]
@@ -369,12 +369,12 @@ def build_admin_router() -> Router:
         chat_id = cb.message.chat.id if cb.message else cb.from_user.id
         prompt = (
             "💼 <b>Reseller အသစ်ထည့်ရန် / Balance ဖြည့်ရန်</b>\n\n"
-            "Reseller ၏ <b>Telegram ID</b>၊ <b>@username</b> နှင့် <b>ထည့်ပေးမည့် Balance (ကျပ်)</b> ကို "
+            "Reseller ၏ <b>Telegram ID</b> (နှင့် လိုအပ်ပါက <b>@username</b>၊ <b>Balance (ကျပ်)</b>) ကို "
             "Space ခြား၍ ပို့ပေးပါ—\n\n"
             "📌 <b>ပုံစံ (ဥပမာ) —</b>\n"
-            "<code>8020021670 @reseller_user 24000</code>\n"
-            "သို့မဟုတ်\n"
-            "<code>8020021670 24000</code>"
+            "<code>8020021670 @reseller_user 23000</code>\n"
+            "<code>8020021670 23000</code>\n"
+            "<code>8020021670</code> <i>(Balance 0 ဖြင့် Reseller စဖွင့်မည်)</i>"
         )
         await bot.send_message(
             chat_id,
@@ -404,9 +404,9 @@ def build_admin_router() -> Router:
             clean = token.strip().replace(",", "")
             if clean.startswith("@"):
                 uname = clean.lstrip("@")
-            elif clean.isdigit():
+            elif clean.lstrip("+-").isdigit():
                 val = int(clean)
-                if tg_id is None and val >= 100_000:
+                if tg_id is None and val >= 100_000 and not clean.startswith(("+", "-")):
                     tg_id = val
                 else:
                     add_bal = val
@@ -420,7 +420,7 @@ def build_admin_router() -> Router:
 
         if tg_id is None:
             await msg.answer(
-                branded("⚠️ Telegram ID မှန်ကန်စွာ ထည့်ပေးပါ (ဥပမာ <code>8020021670 @user 24000</code>)။"),
+                branded("⚠️ Telegram ID မှန်ကန်စွာ ထည့်ပေးပါ (ဥပမာ <code>8020021670 23000</code>)။"),
                 parse_mode="HTML",
                 reply_markup=_back_admin_kb(),
             )
@@ -438,11 +438,16 @@ def build_admin_router() -> Router:
                 tg_id,
                 branded(
                     "🎉 <b>သင့်အကောင့်ကို Reseller အဖြစ် သတ်မှတ်ပေးထားပါသည်!</b>\n"
-                    "• Reseller နှုန်းထား: <b>1 လ = 2,400 ကျပ်</b>\n"
-                    f"• လက်ရှိ လက်ကျန်ငွေ (Balance): <b>{res_info['balance_text']}</b>\n\n"
-                    "💳 <b>Plan ဝယ်မည်</b> မှတစ်ဆင့် လက်ကျန်ငွေဖြင့် ချက်ချင်း Key များ ထုတ်ယူနိုင်ပါပြီ ✨"
+                    "• 🏷️ Reseller နှုန်းထား: <b>1 လ = 2,300 ကျပ်</b> (1–12 လ Package အားလုံး)\n"
+                    f"• 💰 လက်ရှိ လက်ကျန်ငွေ (Balance): <b>{res_info['balance_text']}</b>\n\n"
+                    "အောက်ပါ <b>💼 Reseller Panel</b> ခလုတ်မှတစ်ဆင့် Key များကို ချက်ချင်း ထုတ်ယူပြီး History ကြည့်ရှုနိုင်ပါပြီ ✨"
                 ),
                 parse_mode="HTML",
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [InlineKeyboardButton(text="💼 Reseller Panel ဖွင့်မည်", callback_data="nav:reseller")]
+                    ]
+                ),
             )
 
         info = await svc.find_user(str(tg_id))
@@ -786,15 +791,47 @@ def build_admin_router() -> Router:
             elif action == "unban":
                 await svc.admin_set_banned(admin_id, uid, False)
             elif action == "reson":
-                await svc.admin_upsert_reseller(admin_id, uid, is_reseller=True)
+                r_info = await svc.admin_upsert_reseller(admin_id, uid, is_reseller=True)
+                with contextlib.suppress(Exception):
+                    await bot.send_message(
+                        uid,
+                        branded(
+                            "🎉 <b>သင့်အကောင့်ကို Reseller အဖြစ် သတ်မှတ်ပေးထားပါသည်!</b>\n"
+                            "• 🏷️ Reseller နှုန်းထား: <b>1 လ = 2,300 ကျပ်</b> (1–12 လ)\n"
+                            f"• 💰 လက်ရှိ လက်ကျန်ငွေ: <b>{r_info['balance_text']}</b>"
+                        ),
+                        parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup(
+                            inline_keyboard=[[
+                                InlineKeyboardButton(
+                                    text="💼 Reseller Panel ဖွင့်မည်", callback_data="nav:reseller"
+                                )
+                            ]]
+                        ),
+                    )
             elif action == "resoff":
                 await svc.admin_upsert_reseller(admin_id, uid, is_reseller=False)
-            elif action == "bal2400":
-                await svc.admin_upsert_reseller(admin_id, uid, add_balance_mmk=2_400, is_reseller=True)
-            elif action == "bal12000":
-                await svc.admin_upsert_reseller(admin_id, uid, add_balance_mmk=12_000, is_reseller=True)
-            elif action == "bal24000":
-                await svc.admin_upsert_reseller(admin_id, uid, add_balance_mmk=24_000, is_reseller=True)
+            elif action in ("bal2300", "bal11500", "bal23000", "bal2400", "bal12000", "bal24000"):
+                add_amt = int(action[3:])
+                r_info = await svc.admin_upsert_reseller(
+                    admin_id, uid, add_balance_mmk=add_amt, is_reseller=True
+                )
+                with contextlib.suppress(Exception):
+                    await bot.send_message(
+                        uid,
+                        branded(
+                            f"💰 <b>Reseller Balance +{fmt_mmk(add_amt)} ဖြည့်ပေးပြီးပါပြီ!</b>\n"
+                            f"• လက်ရှိ လက်ကျန်ငွေ: <b>{r_info['balance_text']}</b>"
+                        ),
+                        parse_mode="HTML",
+                        reply_markup=InlineKeyboardMarkup(
+                            inline_keyboard=[[
+                                InlineKeyboardButton(
+                                    text="💼 Reseller Panel ဖွင့်မည်", callback_data="nav:reseller"
+                                )
+                            ]]
+                        ),
+                    )
             else:
                 await cb.answer()
                 return

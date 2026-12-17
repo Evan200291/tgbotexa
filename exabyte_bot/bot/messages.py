@@ -210,7 +210,7 @@ def format_order_message(
 
 
 # ---------------------------------------------------------------- keyboards
-def reply_menu_kb(settings: Settings) -> ReplyKeyboardMarkup:
+def reply_menu_kb(settings: Settings, *, is_reseller: bool = False) -> ReplyKeyboardMarkup:
     """Persistent bottom reply keyboard (below the typing text bar), 2 buttons per row."""
     rows: list[list[KeyboardButton]] = [
         [
@@ -230,9 +230,15 @@ def reply_menu_kb(settings: Settings) -> ReplyKeyboardMarkup:
         rows.append([
             KeyboardButton(text=t("btn_guide")),
         ])
-    rows.append([
-        KeyboardButton(text=t("exabyte_btn_support")),
-    ])
+    if is_reseller:
+        rows.append([
+            KeyboardButton(text=t("btn_reseller_panel")),
+            KeyboardButton(text=t("exabyte_btn_support")),
+        ])
+    else:
+        rows.append([
+            KeyboardButton(text=t("exabyte_btn_support")),
+        ])
     return ReplyKeyboardMarkup(
         keyboard=rows,
         resize_keyboard=True,
@@ -242,7 +248,7 @@ def reply_menu_kb(settings: Settings) -> ReplyKeyboardMarkup:
     )
 
 
-def main_menu_kb(settings: Settings) -> InlineKeyboardMarkup:
+def main_menu_kb(settings: Settings, *, is_reseller: bool = False) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(text=t("btn_trial"), callback_data="nav:trial"),
@@ -261,8 +267,146 @@ def main_menu_kb(settings: Settings) -> InlineKeyboardMarkup:
         rows.append([
             InlineKeyboardButton(text=t("btn_guide"), callback_data="nav:guide"),
         ])
+    if is_reseller:
+        rows.append([
+            InlineKeyboardButton(text=t("btn_reseller_panel"), callback_data="nav:reseller"),
+            InlineKeyboardButton(text=t("exabyte_btn_support"), callback_data="nav:support"),
+        ])
+    else:
+        rows.append([
+            InlineKeyboardButton(text=t("exabyte_btn_support"), callback_data="nav:support"),
+        ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def format_reseller_panel_message(balance_mmk: int, key_count: int) -> str:
+    bal_label = (
+        f"<b>{fmt_mmk(balance_mmk)}</b> <i>(ကြွေးကျန် / Credit)</i>"
+        if balance_mmk < 0
+        else f"<b>{fmt_mmk(balance_mmk)}</b>"
+    )
+    unlim = P.reseller_plans_in("vpn")
+    gb = P.reseller_plans_in("vpn_gb")
+    lines = [
+        "💼 <b>Reseller Control Panel</b>",
+        f"• 💰 လက်ကျန်ငွေ (Balance): {bal_label}",
+        f"• 🔑 ထုတ်ယူပြီး Key စုစုပေါင်း: <b>{key_count} ခု</b>",
+        "• 🏷️ Reseller နှုန်းထား: <b>1 လ = 2,300 ကျပ်</b> <i>(အနုတ် Balance ဖြင့်လည်း ထုတ်ယူနိုင်သည်)</i>",
+        "",
+        "🟢 <b>Unlimited Plans (Device 1 လုံး)</b>",
+    ]
+    for p in unlim:
+        lines.append(f"• <b>{p.months} လ</b> — <b>{fmt_mmk(p.reseller_price_mmk)}</b>")
+    lines.append("")
+    lines.append("🟩 <b>GB Limit Plans (Device Limit မရှိ)</b>")
+    for p in gb:
+        lines.append(
+            f"• <b>{p.months} လ ({p.quota_gb} GB)</b> — <b>{fmt_mmk(p.reseller_price_mmk)}</b>"
+        )
+    return branded("\n".join(lines))
+
+
+def reseller_panel_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="⚡ Key အသစ် ထုတ်ယူမည် (1–12 လ)", callback_data="res:buy")],
+            [
+                InlineKeyboardButton(
+                    text="📋 ထုတ်ယူထားသော Key များ (History)", callback_data="res:history:0"
+                )
+            ],
+            [InlineKeyboardButton(text=t("back"), callback_data="nav:home")],
+        ]
+    )
+
+
+def reseller_buy_kb() -> InlineKeyboardMarkup:
+    unlim = P.reseller_plans_in("vpn")
+    gb = P.reseller_plans_in("vpn_gb")
+    rows: list[list[InlineKeyboardButton]] = []
+    for u_plan, g_plan in zip(unlim, gb, strict=False):
+        rows.append([
+            InlineKeyboardButton(
+                text=f"🟢 {u_plan.months}m Unlim ({u_plan.reseller_price_mmk:,})",
+                callback_data=f"res:extract:{u_plan.id}",
+            ),
+            InlineKeyboardButton(
+                text=f"🟩 {g_plan.months}m {g_plan.quota_gb}GB ({g_plan.reseller_price_mmk:,})",
+                callback_data=f"res:extract:{g_plan.id}",
+            ),
+        ])
     rows.append([
-        InlineKeyboardButton(text=t("exabyte_btn_support"), callback_data="nav:support"),
+        InlineKeyboardButton(
+            text="📋 ထုတ်ယူထားသော Key များ (History)", callback_data="res:history:0"
+        )
+    ])
+    rows.append([InlineKeyboardButton(text="⬅️ Reseller Panel", callback_data="nav:reseller")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def format_reseller_history_message(
+    items: list[dict[str, object]], balance_mmk: int, page: int, page_size: int = 8
+) -> str:
+    total = len(items)
+    start = page * page_size
+    chunk = items[start : start + page_size]
+    bal_label = (
+        f"<b>{fmt_mmk(balance_mmk)}</b> <i>(ကြွေးကျန်)</i>"
+        if balance_mmk < 0
+        else f"<b>{fmt_mmk(balance_mmk)}</b>"
+    )
+    lines = [
+        f"📋 <b>ထုတ်ယူထားသော Key မှတ်တမ်း ({total} ခု)</b>",
+        f"• 💰 လက်ကျန်ငွေ: {bal_label}",
+        "",
+    ]
+    if not chunk:
+        lines.append("<i>ထုတ်ယူထားသော Key မရှိသေးပါ။</i>")
+    else:
+        for idx, it in enumerate(chunk, start=start + 1):
+            quota = (
+                "Unlimited"
+                if it["unlimited"]
+                else fmt_bytes(int(it["quota_bytes"]))  # type: ignore[arg-type]
+            )
+            used = fmt_bytes(int(it["used_bytes"]))  # type: ignore[arg-type]
+            st = status_label(str(it["status"]))
+            lines.append(
+                f"<b>{idx}.</b> <code>{escape(str(it['email']))}</code>\n"
+                f"   • Plan: <b>{escape(str(it['plan_name']))}</b> — <b>{it['amount_text']}</b>\n"
+                f"   • ထုတ်ယူချိန်: <b>{it['extracted_at_text']}</b>\n"
+                f"   • Status: <b>{st}</b> • Data: {used}/{quota} • Exp: {it['expiry_date']}"
+            )
+    return branded("\n".join(lines))
+
+
+def reseller_history_kb(
+    items: list[dict[str, object]], page: int, page_size: int = 8
+) -> InlineKeyboardMarkup:
+    start = page * page_size
+    chunk = items[start : start + page_size]
+    rows: list[list[InlineKeyboardButton]] = []
+    for it in chunk:
+        rows.append([
+            InlineKeyboardButton(
+                text=f"🔑 {it['email']} ({it['plan_name']})",
+                callback_data=f"res:key:{it['key_id']}",
+            )
+        ])
+    nav_row: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav_row.append(
+            InlineKeyboardButton(text="⬅️ ရှေ့စာမျက်နှာ", callback_data=f"res:history:{page - 1}")
+        )
+    if start + page_size < len(items):
+        nav_row.append(
+            InlineKeyboardButton(text="နောက်စာမျက်နှာ ➡️", callback_data=f"res:history:{page + 1}")
+        )
+    if nav_row:
+        rows.append(nav_row)
+    rows.append([
+        InlineKeyboardButton(text="⚡ Key အသစ် ထုတ်မည်", callback_data="res:buy"),
+        InlineKeyboardButton(text="⬅️ Reseller Panel", callback_data="nav:reseller"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

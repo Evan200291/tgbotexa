@@ -493,43 +493,40 @@ async def test_reseller_admin_setup_and_balance_purchase(svc: Service, tmp_path)
     _, session, _, send_text, _, tap = _make_harness(svc, tmp_path)
 
     reseller_id = 333444555
-    # Admin adds reseller by Telegram ID, @username, and 24,000 MMK balance via Bot Admin UI
+    # Admin adds reseller by Telegram ID with 0 starting balance via Bot Admin UI
     await send_text(ADMIN, "/admin")
     await tap(ADMIN, "adm:resellers")
     await tap(ADMIN, "adm:res_add")
-    await send_text(ADMIN, f"{reseller_id} @my_reseller 24000")
+    await send_text(ADMIN, f"{reseller_id} @my_reseller")
 
     res_info = await svc.get_reseller_info(reseller_id)
     assert res_info["is_reseller"] is True
-    assert res_info["balance_mmk"] == 24_000
+    assert res_info["balance_mmk"] == 0
+    # Reseller receives notification immediately
+    assert "Reseller အဖြစ် သတ်မှတ်" in session.last_text(reseller_id)
 
-    # Reseller views plans -> sees 2,400 MMK/month and wallet balance banner
-    await tap(reseller_id, "nav:plans")
-    txt = session.last_text(reseller_id)
-    assert "2,400 ကျပ်" in txt
-    assert "24,000 ကျပ်" in txt
+    # Reseller opens Reseller Panel -> sees 1-12m plans @ 2,300 ks/month
+    await tap(reseller_id, "nav:reseller")
+    panel_txt = session.last_text(reseller_id)
+    assert "2,300 ကျပ်" in panel_txt and "13,800 ကျပ်" in panel_txt and "27,600 ကျပ်" in panel_txt
 
-    # Reseller selects 1 Month Unlimited -> order amount is 2,400 MMK
-    await tap(reseller_id, "plan:vpn_1m")
-    ord1 = await svc.open_order(reseller_id)
-    assert ord1 is not None
-    assert ord1.amount == 2_400
+    # Reseller extracts 1m Unlimited (2,300 ks) -> balance goes negative (-2,300)
+    await tap(reseller_id, "res:extract:vpn_1m")
+    assert await svc.get_balance(reseller_id) == -2_300
 
-    # Reseller pays instantly using pre-added wallet balance
-    await tap(reseller_id, f"ord:bal_pay:{ord1.code}")
-    assert await svc.get_balance(reseller_id) == 21_600
-    keys = await svc.list_keys(reseller_id)
-    assert len(keys) == 1
-    assert (await svc.get_order(ord1.code)).state == "approved"
-
-    # Reseller buys a 2nd key (3 Months = 7,200 MMK) with wallet balance
-    await tap(reseller_id, "plan:vpn_3m")
-    await tap(reseller_id, "pmode:vpn_3m:0")
-    ord2 = await svc.open_order(reseller_id)
-    assert ord2 is not None and ord2.amount == 7_200
-    await tap(reseller_id, f"ord:bal_pay:{ord2.code}")
-    assert await svc.get_balance(reseller_id) == 14_400
+    # Reseller extracts 6m 500 GB (6 * 2,300 = 13,800 ks) -> balance goes to -16,100
+    await tap(reseller_id, "res:extract:vpn_gb_6m_500")
+    assert await svc.get_balance(reseller_id) == -16_100
     assert len(await svc.list_keys(reseller_id)) == 2
+
+    # Reseller views extracted key history with full details & timestamps
+    await tap(reseller_id, "res:history:0")
+    hist_txt = session.last_text(reseller_id)
+    assert "6 လ (500 GB)" in hist_txt and "13,800 ကျပ်" in hist_txt and "ထုတ်ယူချိန်" in hist_txt
+
+    # Admin adds +23,000 ks -> negative balance settles to +6,900 ks
+    await tap(ADMIN, f"adm:uact:bal23000:{reseller_id}")
+    assert await svc.get_balance(reseller_id) == 6_900
 
 
 async def test_username_key_generation_search_and_panel_down_alert(svc: Service, tmp_path):
