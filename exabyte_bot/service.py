@@ -841,7 +841,11 @@ class Service:
             sub = await self._sub_row(tg_id)
 
         ib = self.inbound
-        is_multi = int(plan.multi_server)
+        enabled_extra_ids = {
+            int(pid) for pid, panel in self._panels_cache.items() if panel["enabled"]
+        }
+        eff_panel_id = panel_id if panel_id in enabled_extra_ids else 0
+        is_multi = int(plan.multi_server and bool(enabled_extra_ids))
         if sub is None:
             email, password, sub_id = (
                 await self._client_email(tg_id),
@@ -857,8 +861,8 @@ class Service:
                     "add", tg_id=tg_id, email=email, password=password, sub_id=sub_id,
                     quota=plan.quota_bytes, expiry_ms=expiry, limit_ip=plan.devices, comment=plan.id,
                     required_panel_ids=(
-                        {int(pid) for pid, panel in self._panels_cache.items() if panel["enabled"]}
-                        if is_multi else ({panel_id} if panel_id > 0 else set())
+                        enabled_extra_ids
+                        if is_multi else ({eff_panel_id} if eff_panel_id > 0 else set())
                     ),
                 )
             except PanelUnavailable:
@@ -872,7 +876,7 @@ class Service:
                     " VALUES (?,?,?,?,?,?,?,0,?,1,?,?,?)",
                     (
                         tg_id, "paid", email, password, sub_id, plan.id,
-                        plan.quota_bytes, expiry, now_ms, panel_id, is_multi,
+                        plan.quota_bytes, expiry, now_ms, eff_panel_id, is_multi,
                     ),
                 )
                 created_id = int(cur.lastrowid or 0)
@@ -895,16 +899,21 @@ class Service:
                 new_quota = plan.quota_bytes
             keys = set(sub.keys())
             cur_pid = int(sub["panel_id"]) if "panel_id" in keys and sub["panel_id"] is not None else 0
-            eff_pid = panel_id if panel_id > 0 else cur_pid
-            await self.xui.update_client(ib.id, self._spec(
+            raw_eff_pid = eff_panel_id if eff_panel_id > 0 else cur_pid
+            eff_pid = raw_eff_pid if raw_eff_pid in enabled_extra_ids else 0
+            spec = self._spec(
                 tg_id, sub["xui_email"], sub["password"], sub["sub_id"], new_quota,
-                expiry, plan.devices, comment=plan.id))
+                expiry, plan.devices, comment=plan.id)
+            try:
+                await self.xui.update_client(ib.id, spec)
+            except PanelAPIError:
+                await self.xui.add_client(ib.id, spec)
             await self._replicate_extra_panels(
                 "update", tg_id=tg_id, email=sub["xui_email"], password=sub["password"],
                 sub_id=sub["sub_id"], quota=new_quota, expiry_ms=expiry,
                 limit_ip=plan.devices, comment=plan.id,
                 required_panel_ids=(
-                    {int(pid) for pid, panel in self._panels_cache.items() if panel["enabled"]}
+                    enabled_extra_ids
                     if is_multi else ({eff_pid} if eff_pid > 0 else set())
                 ),
             )
